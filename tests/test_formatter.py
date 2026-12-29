@@ -18,3 +18,30 @@ def test_formats():
         assert "words" not in report and "user" not in report
         assert "````" in report and "0.50s" in report
         assert ("<details>" in report) == (style == "github")
+        if style == "github":
+            assert "- cwd: `<HOME>/src`" in report
+            assert "&lt;HOME&gt;" not in report
+        else:
+            assert "cwd: <HOME>/src" in report
+
+
+def test_cwd_backticks_and_escaping():
+    report = format_report(
+        ["cmd"],
+        Result("fail", 1, .1),
+        {"OS": "Linux <custom>", "cwd": r"C:\Users\alice\project"},
+        Sanitizer(),
+        "github",
+    )
+    assert r"- cwd: `<HOME>\project`" in report
+    assert "&lt;HOME&gt;" not in report
+    assert "- OS: Linux &lt;custom&gt;" in report
+
+    backtick_report = format_report(
+        ["cmd"],
+        Result("fail", 1, .1),
+        {"cwd": "/home/user/`proj`"},
+        Sanitizer(),
+        "github",
+    )
+    assert "- cwd: `` <HOME>/`proj` ``" in backtick_report
