@@ -6,10 +6,11 @@ _TOKEN = re.compile(
     r"(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|[sr]k_live_)[\w-]+"
     r"|AIza[\w-]{35,}|AKIA[A-Z0-9]{16,}|eyJ[\w-]*\.eyJ[\w-]*\.[\w-]+"
 )
+_KEY = r"[\w-]*?(?:token|api[_-]?key|pass(?:word|wd)?|secret(?:_(?:access_)?key)?|authorization)"
 _ASSIGN = re.compile(
-    r"""(?ix)(?P<prefix>
-    (?:(?<![\w-])[\w-]*?(?:token|api[_-]?key|pass(?:word|wd)?|secret(?:_key)?|authorization)
-    ["']?\s*(?:[:=]\s*|[ \t]+)(?:(?:bearer|basic)\s+)?|\bbearer\s+))
+    rf"""(?ix)(?P<prefix>
+    (?:(?<![\w-])(?:{_KEY}["']?[ \t]*[:=][ \t]*|--?{_KEY}[ \t]+)
+    (?:(?:bearer|basic)[ \t]+)?|\bbearer[ \t]+))
     (?:"(?P<double>(?:\\.|[^"\\\n])+)"|'(?P<single>(?:\\.|[^'\\\n])+)'
     |(?P<plain>[^\s"'&,;<>]+))"""
 )
@@ -58,6 +59,10 @@ class Sanitizer:
         return _MARKER.sub(lambda m: self._originals.get(m[0], m[0]), text)
 
     def _assignment(self, match: re.Match) -> str:
+        # MySQL reports whether a password was supplied, without its value.
+        if (match.string[max(0, match.start() - 7):match.start()].lower() == "(using "
+                and re.fullmatch(r"password:\s*(?:yes|no)\)", match[0], re.I)):
+            return match[0]
         value = match.lastgroup
         assert value
         raw = match[value]
@@ -67,7 +72,7 @@ class Sanitizer:
 
     def argument(self, arg: str, previous: str) -> str:
         """Preserve argument boundaries before shell quoting can split secrets."""
-        key = r"--?(?:[\w-]*token|api[_-]?key|password|secret)"
+        key = rf"--?{_KEY}"
         if re.fullmatch(key, previous, re.I):
             return self._replace(arg, "TOKEN" if _TOKEN.fullmatch(arg) else "SECRET")
         option, sep, value = arg.partition("=")
@@ -76,6 +81,10 @@ class Sanitizer:
         return self.redact(arg)
 
     def _ip(self, match: re.Match) -> str:
+        # pip dependency diagnostics use “package X.Y.Z.W requires ...”.
+        if (re.search(r"\b[\w.-]+[ \t]+$", match.string[max(0, match.start() - 100):match.start()])
+                and re.match(r"[ \t]+requires\s+[\w.-]+[<>=!~]", match.string[match.end():match.end() + 128])):
+            return match[0]
         parts = list(map(int, match[0].split(".")))
         if max(parts) > 255 or parts[0] == 127 or not any(parts):
             return match[0]
